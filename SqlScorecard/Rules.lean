@@ -655,4 +655,53 @@ theorem countZero_sound_left_join (parents children : List Int) :
   unfold groupedCount
   cases matchingChildren id children <;> rfl
 
+/- ## Rule 14: `SUM(a + b)` to `SUM(a) + SUM(b)` -/
+
+/-- SQL `SUM` over a nullable column: `NULL` rows are skipped, and no non-`NULL` row gives `NULL`. -/
+def sumNonNull (xs : List (Option Int)) : Option Int :=
+  match xs.filterMap id with
+  | [] => none
+  | ys => some ys.sum
+
+/-- `SUM(a + b)` over paired rows. -/
+def sqlSumAdd (rows : List (Option Int × Option Int)) : Option Int :=
+  sumNonNull (rows.map fun r => sqlAdd r.1 r.2)
+
+/-- `SUM(a) + SUM(b)` over the same paired rows. -/
+def sqlSumPlusSum (rows : List (Option Int × Option Int)) : Option Int :=
+  sqlAdd (sumNonNull (rows.map Prod.fst)) (sumNonNull (rows.map Prod.snd))
+
+theorem rule14_unsound_nullable :
+    sqlSumAdd [(some 1, some 10), (some 2, none)] = some 11 ∧
+    sqlSumPlusSum [(some 1, some 10), (some 2, none)] = some 13 := by
+  decide
+
+theorem sumNonNull_map_some {α : Type} (rows : List α) (f : α → Int) :
+    sumNonNull (rows.map fun r => some (f r)) =
+      if rows = [] then none else some (rows.map f).sum := by
+  have hfilter : (rows.map fun r => some (f r)).filterMap id = rows.map f := by
+    induction rows with
+    | nil => rfl
+    | cons r rs ih => simp [ih]
+  unfold sumNonNull
+  rw [hfilter]
+  cases rows <;> simp
+
+theorem sum_pairs_add (rows : List (Int × Int)) :
+    (rows.map fun r => r.1 + r.2).sum = (rows.map Prod.fst).sum + (rows.map Prod.snd).sum := by
+  induction rows with
+  | nil => rfl
+  | cons r rs ih => simp only [List.map_cons, List.sum_cons, ih]; ac_rfl
+
+/-- The NOT NULL case, including the empty table, where both sides are `NULL`. -/
+theorem rule14_sound_not_null (rows : List (Int × Int)) :
+    sqlSumAdd (rows.map fun r => (some r.1, some r.2)) =
+      sqlSumPlusSum (rows.map fun r => (some r.1, some r.2)) := by
+  unfold sqlSumAdd sqlSumPlusSum
+  simp only [List.map_map, Function.comp_def, sqlAdd, sumNonNull_map_some]
+  by_cases h : rows = []
+  · subst h
+    simp
+  · simp only [h, ite_false, sum_pairs_add]
+
 end SqlScorecard
